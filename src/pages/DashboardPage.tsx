@@ -96,7 +96,7 @@ export function DashboardPage({
             <p className="mt-1.5 font-mono-num text-2xl font-semibold text-[#111827]">
               {analysesLoading ? '—' : kpis.totalAnalyses}
             </p>
-            <p className="mt-1 text-[11px] text-[#6B7280]">Sumber: SQLite lokal</p>
+            <p className="mt-1 text-[11px] text-[#6B7280]">Sumber: Penyimpanan lokal</p>
           </div>
 
           <div className="rounded-xl border border-[#E2E6DF] bg-white p-4">

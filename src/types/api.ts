@@ -188,6 +188,7 @@ export interface ExperimentSession {
 
 export interface HealthResponse {
   status: 'ok';
+  mode?: 'server' | 'browser';
   timestamp: string;
   engine: string;
   ffmpegAvailable: boolean;

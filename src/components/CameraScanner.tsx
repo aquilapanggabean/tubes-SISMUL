@@ -703,7 +703,7 @@ export function CameraScanner({
               <div className="flex w-full items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#166534]">
                   <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                  <span>Tersimpan ke Riwayat SQLite</span>
+                  <span>Tersimpan ke Riwayat</span>
                 </span>
                 {onOpenResult && (
                   <button

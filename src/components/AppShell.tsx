@@ -72,6 +72,7 @@ export function AppShell({
 
   const camInfo = getCameraStatusLabel(cameraStatus);
   const backendConnected = Boolean(health && health.status === 'ok' && !healthError);
+  const isBrowserMode = health?.mode === 'browser';
 
   const handleNavClick = (path: string) => {
     setMobileMenuOpen(false);
@@ -139,13 +140,17 @@ export function AppShell({
           <p className="font-medium text-[#374151]">Status Perangkat</p>
           <div className="mt-2 space-y-1.5 text-[#4B5563]">
             <div className="flex items-center justify-between gap-2">
-              <span>Backend API</span>
+              <span>Pipeline Engine</span>
               <span
                 className={`font-medium ${
                   backendConnected ? 'text-[#166534]' : 'text-[#B91C1C]'
                 }`}
               >
-                {backendConnected ? 'Terhubung' : 'Offline'}
+                {backendConnected
+                  ? isBrowserMode
+                    ? 'Mode Browser'
+                    : 'API Server'
+                  : 'Offline'}
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">
@@ -165,9 +170,9 @@ export function AppShell({
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span>FFmpeg Video</span>
+              <span>Pemroses Video</span>
               <span className="font-mono-num text-[#374151]">
-                {health ? (health.ffmpegAvailable ? 'Siap' : 'Tidak ada') : '—'}
+                {health ? (isBrowserMode ? 'Web Canvas' : health.ffmpegAvailable ? 'FFmpeg' : 'Tidak ada') : '—'}
               </span>
             </div>
           </div>
@@ -238,7 +243,11 @@ export function AppShell({
                 aria-hidden="true"
               />
               <span className="whitespace-nowrap">
-                {backendConnected ? 'API Aktif' : 'API Offline'}
+                {backendConnected
+                  ? isBrowserMode
+                    ? 'Mode Browser'
+                    : 'API Aktif'
+                  : 'API Offline'}
               </span>
               <span aria-hidden="true" className="text-[#D1D5DB]">
                 ·

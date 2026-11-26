@@ -60,7 +60,7 @@ function getRouteMeta(pathname: string): {
   if (pathname === '/history') {
     return {
       title: 'Riwayat',
-      subtitle: 'Arsip SQLite hasil pemindaian kamera, citra, dan video',
+      subtitle: 'Arsip hasil pemindaian kamera, citra, dan video',
       primaryLabel: 'Mulai Pemindaian',
       primaryTarget: '/live-scan',
     };

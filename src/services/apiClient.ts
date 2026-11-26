@@ -7,8 +7,21 @@ import type {
   ScanFrameResponse,
   VideoJobStatus,
 } from '../types/api';
+import {
+  analyzeMediaInBrowser,
+  runExperimentInBrowser,
+  scanFrameInBrowser,
+} from './browserPipeline';
+import {
+  deleteBrowserAnalysis,
+  getBrowserAnalysisById,
+  listBrowserAnalyses,
+  listBrowserExperiments,
+} from './browserStorage';
 
 const BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
+
+let detectedMode: 'unknown' | 'server' | 'browser' = 'unknown';
 
 export class ApiError extends Error {
   status: number;
@@ -21,7 +34,48 @@ export class ApiError extends Error {
   }
 }
 
-async function requestJson<T>(
+async function probeServerHealth(): Promise<HealthResponse | null> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 3500);
+  try {
+    const res = await fetch(`${BASE_URL}/api/health`, { signal: controller.signal });
+    const contentType = res.headers.get('content-type') || '';
+    if (!res.ok || !contentType.includes('application/json')) {
+      return null;
+    }
+    const data = (await res.json()) as HealthResponse;
+    if (data && data.status === 'ok') {
+      detectedMode = 'server';
+      return { ...data, mode: 'server' };
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function ensureMode(): Promise<'server' | 'browser'> {
+  if (detectedMode !== 'unknown') return detectedMode;
+  const health = await probeServerHealth();
+  if (health) {
+    detectedMode = 'server';
+    return 'server';
+  }
+  // If no explicit external backend URL is configured, default cleanly to in-browser pipeline (e.g. Vercel static hosting)
+  if (!BASE_URL) {
+    detectedMode = 'browser';
+    return 'browser';
+  }
+  throw new ApiError(
+    `Backend API (${BASE_URL}) tidak dapat dijangkau.`,
+    0,
+    true,
+  );
+}
+
+async function requestServerJson<T>(
   path: string,
   init: RequestInit = {},
   timeoutMs = 20000,
@@ -46,16 +100,18 @@ async function requestJson<T>(
       throw new ApiError(msg, res.status, false);
     }
 
+    if (!isJson) {
+      throw new ApiError('Respons server bukan JSON (kemungkinan static hosting tanpa backend).', 404, true);
+    }
+
     return body as T;
   } catch (err) {
-    if (err instanceof ApiError) {
-      throw err;
-    }
+    if (err instanceof ApiError) throw err;
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw new ApiError('Waktu tunggu permintaan ke backend habis (timeout).', 408, false);
     }
     throw new ApiError(
-      'Backend API tidak dapat dijangkau. Pastikan server backend sedang berjalan.',
+      'Backend API tidak dapat dijangkau.',
       0,
       true,
     );
@@ -65,7 +121,31 @@ async function requestJson<T>(
 }
 
 export async function fetchHealth(): Promise<HealthResponse> {
-  return requestJson<HealthResponse>('/api/health', {}, 6000);
+  const serverHealth = await probeServerHealth();
+  if (serverHealth) {
+    return serverHealth;
+  }
+
+  if (BASE_URL) {
+    throw new ApiError(`Backend API (${BASE_URL}) tidak dapat dijangkau.`, 0, true);
+  }
+
+  detectedMode = 'browser';
+  const [analyses, experiments] = await Promise.all([
+    listBrowserAnalyses(),
+    listBrowserExperiments(),
+  ]);
+
+  return {
+    status: 'ok',
+    mode: 'browser',
+    timestamp: new Date().toISOString(),
+    engine: 'Browser Canvas 2D + ITU-R BT.601 YCbCr + IndexedDB',
+    ffmpegAvailable: true,
+    sampleAvailable: true,
+    totalAnalyses: analyses.length,
+    totalExperiments: experiments.length,
+  };
 }
 
 export async function scanFrame(params: {
@@ -77,6 +157,11 @@ export async function scanFrame(params: {
   lossyQuality: number | null;
   save?: boolean;
 }): Promise<ScanFrameResponse> {
+  const mode = await ensureMode();
+  if (mode === 'browser') {
+    return scanFrameInBrowser(params);
+  }
+
   const form = new FormData();
   if (params.frameBlob) {
     form.append('frame', params.frameBlob, 'camera-frame.jpg');
@@ -92,10 +177,18 @@ export async function scanFrame(params: {
     form.append('save', 'true');
   }
 
-  return requestJson<ScanFrameResponse>('/api/scan-frame', {
-    method: 'POST',
-    body: form,
-  }, 15000);
+  try {
+    return await requestServerJson<ScanFrameResponse>('/api/scan-frame', {
+      method: 'POST',
+      body: form,
+    }, 15000);
+  } catch (err) {
+    if (err instanceof ApiError && err.isOffline && !BASE_URL) {
+      detectedMode = 'browser';
+      return scanFrameInBrowser(params);
+    }
+    throw err;
+  }
 }
 
 export async function submitAnalysis(params: {
@@ -106,6 +199,12 @@ export async function submitAnalysis(params: {
   highThresh: number;
   lossyQuality: number | null;
 }): Promise<{ kind: 'analysis'; data: AnalysisRecord } | { kind: 'job'; data: VideoJobStatus }> {
+  const mode = await ensureMode();
+  if (mode === 'browser') {
+    const record = await analyzeMediaInBrowser(params);
+    return { kind: 'analysis', data: record };
+  }
+
   const form = new FormData();
   if (params.file) {
     form.append('file', params.file);
@@ -127,6 +226,10 @@ export async function submitAnalysis(params: {
       body: form,
       signal: controller.signal,
     });
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      throw new ApiError('Server API tidak tersedia.', 404, true);
+    }
     const body = await res.json();
     if (!res.ok) {
       throw new ApiError(body?.error || `HTTP ${res.status}`, res.status, false);
@@ -136,9 +239,19 @@ export async function submitAnalysis(params: {
     }
     return { kind: 'analysis', data: body as AnalysisRecord };
   } catch (err) {
+    if (err instanceof ApiError && err.isOffline && !BASE_URL) {
+      detectedMode = 'browser';
+      const record = await analyzeMediaInBrowser(params);
+      return { kind: 'analysis', data: record };
+    }
     if (err instanceof ApiError) throw err;
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw new ApiError('Waktu unggah atau pemrosesan habis.', 408, false);
+    }
+    if (!BASE_URL) {
+      detectedMode = 'browser';
+      const record = await analyzeMediaInBrowser(params);
+      return { kind: 'analysis', data: record };
     }
     throw new ApiError('Backend API tidak dapat dijangkau.', 0, true);
   } finally {
@@ -147,29 +260,75 @@ export async function submitAnalysis(params: {
 }
 
 export async function fetchVideoJob(jobId: string): Promise<VideoJobStatus> {
-  return requestJson<VideoJobStatus>(`/api/jobs/${encodeURIComponent(jobId)}`);
+  return requestServerJson<VideoJobStatus>(`/api/jobs/${encodeURIComponent(jobId)}`);
 }
 
 export async function fetchAnalyses(
   search = '',
   status = '',
 ): Promise<AnalysisSummaryItem[]> {
+  const mode = await ensureMode();
+  if (mode === 'browser') {
+    return listBrowserAnalyses(search, status);
+  }
+
   const qs = new URLSearchParams();
   if (search.trim()) qs.set('search', search.trim());
   if (status.trim() && status !== 'all') qs.set('status', status.trim());
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
-  const data = await requestJson<{ items: AnalysisSummaryItem[] }>(`/api/analyses${suffix}`);
-  return data.items;
+
+  try {
+    const data = await requestServerJson<{ items: AnalysisSummaryItem[] }>(`/api/analyses${suffix}`);
+    return data.items;
+  } catch (err) {
+    if (err instanceof ApiError && err.isOffline && !BASE_URL) {
+      detectedMode = 'browser';
+      return listBrowserAnalyses(search, status);
+    }
+    throw err;
+  }
 }
 
 export async function fetchAnalysisDetail(id: string): Promise<AnalysisRecord> {
-  return requestJson<AnalysisRecord>(`/api/analyses/${encodeURIComponent(id)}`);
+  const mode = await ensureMode();
+  if (mode === 'browser') {
+    const rec = await getBrowserAnalysisById(id);
+    if (!rec) throw new ApiError('Rekaman analisis tidak ditemukan di penyimpanan browser.', 404, false);
+    return rec;
+  }
+
+  try {
+    return await requestServerJson<AnalysisRecord>(`/api/analyses/${encodeURIComponent(id)}`);
+  } catch (err) {
+    if (err instanceof ApiError && err.isOffline && !BASE_URL) {
+      detectedMode = 'browser';
+      const rec = await getBrowserAnalysisById(id);
+      if (!rec) throw new ApiError('Rekaman analisis tidak ditemukan.', 404, false);
+      return rec;
+    }
+    throw err;
+  }
 }
 
 export async function deleteAnalysis(id: string): Promise<void> {
-  await requestJson<{ deleted: boolean }>(`/api/analyses/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-  });
+  const mode = await ensureMode();
+  if (mode === 'browser') {
+    await deleteBrowserAnalysis(id);
+    return;
+  }
+
+  try {
+    await requestServerJson<{ deleted: boolean }>(`/api/analyses/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  } catch (err) {
+    if (err instanceof ApiError && err.isOffline && !BASE_URL) {
+      detectedMode = 'browser';
+      await deleteBrowserAnalysis(id);
+      return;
+    }
+    throw err;
+  }
 }
 
 export async function runExperiment(params: {
@@ -180,6 +339,11 @@ export async function runExperiment(params: {
   lowThresh: number;
   highThresh: number;
 }): Promise<ExperimentSession> {
+  const mode = await ensureMode();
+  if (mode === 'browser') {
+    return runExperimentInBrowser(params);
+  }
+
   const form = new FormData();
   if (params.file) {
     form.append('file', params.file);
@@ -192,13 +356,34 @@ export async function runExperiment(params: {
   form.append('lowThresh', String(params.lowThresh));
   form.append('highThresh', String(params.highThresh));
 
-  return requestJson<ExperimentSession>('/api/experiments', {
-    method: 'POST',
-    body: form,
-  }, 60000);
+  try {
+    return await requestServerJson<ExperimentSession>('/api/experiments', {
+      method: 'POST',
+      body: form,
+    }, 60000);
+  } catch (err) {
+    if (err instanceof ApiError && err.isOffline && !BASE_URL) {
+      detectedMode = 'browser';
+      return runExperimentInBrowser(params);
+    }
+    throw err;
+  }
 }
 
 export async function fetchExperiments(): Promise<ExperimentSession[]> {
-  const data = await requestJson<{ sessions: ExperimentSession[] }>('/api/experiments');
-  return data.sessions;
+  const mode = await ensureMode();
+  if (mode === 'browser') {
+    return listBrowserExperiments();
+  }
+
+  try {
+    const data = await requestServerJson<{ sessions: ExperimentSession[] }>('/api/experiments');
+    return data.sessions;
+  } catch (err) {
+    if (err instanceof ApiError && err.isOffline && !BASE_URL) {
+      detectedMode = 'browser';
+      return listBrowserExperiments();
+    }
+    throw err;
+  }
 }
