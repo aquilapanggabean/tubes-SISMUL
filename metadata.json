@@ -1,0 +1,6 @@
+{
+  "name": "RIPEN — Dashboard Pemilahan Tomat YCbCr",
+  "description": "Dashboard operasional Two-Stage Pipeline (Spatial Downscaling & Luminance Masking) untuk analisis degradasi ruang warna YCbCr pada pemilahan kematangan tomat pasca-panen.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

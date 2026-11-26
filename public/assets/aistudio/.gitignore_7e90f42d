@@ -1,0 +1,10 @@
+output_*.jpg
+__pycache__/
+.venv/
+.pytest_cache/
+storage/
+storage_test/
+.env
+frontend/node_modules/
+frontend/dist/
+frontend/.env

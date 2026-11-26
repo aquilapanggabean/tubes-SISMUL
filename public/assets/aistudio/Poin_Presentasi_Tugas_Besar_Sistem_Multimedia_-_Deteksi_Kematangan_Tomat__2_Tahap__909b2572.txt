@@ -1,0 +1,94 @@
+﻿Analisis Degradasi Ruang Warna YCbCr pada Transmisi Video Kompresi Rendah (Lossy) untuk Pemilahan Kematangan Tomat Pasca-Panen
+________________
+
+
+1. Judul Proyek & Tim
+* Judul Proyek: Analisis Degradasi Ruang Warna YCbCr pada Transmisi Video Kompresi Rendah (Lossy) untuk Pemilahan Kematangan Tomat Pasca-Panen Berbasis Two-Stage Pipeline (Spatial Downscaling & Luminance Masking) Terintegrasi Web Dashboard.
+* Informasi Tim: Anggota kelompok dan pembagian peran awal (misalnya: Multimedia Processing Engineer, Backend/Dashboard Developer, serta Quality Analysis & Experiment Analyst).
+
+
+________________
+
+
+2. Latar Belakang & Masalah
+* Masalah yang Ingin Diselesaikan: Penurunan kualitas akurasi sortasi pasca-panen buah tomat akibat distorsi piksel dan lossy compression pada transmisi video CCTV/kamera pemantau, yang diperparah oleh proses sortasi manual yang rentan subjektivitas serta ketidakpastian estimasi umur simpan (shelf-life).
+* Calon Pengguna (Target User): Petani modern, pengelola gudang penyimpanan (smart agricultural warehouse), dan industri rantai pasok (supply chain) pangan hortikultura.
+* Alasan Masalah Penting: Diperlukan analisis mendalam mengenai sejauh mana degradasi informasi warna pada ruang warna YCbCr akibat kompresi video lossy memengaruhi tingkat ketepatan deteksi kematangan, guna menekan kerugian susut pasca-panen dan pemborosan pangan (food waste).
+
+
+________________
+
+
+3. Konsep Produk & Alur 2 Tahap Proses (Two-Stage Pipeline)
+* Tahap 1 - Akuisisi & Spatial Downscaling (Preprocessing & Region Detection):
+   * Kamera menangkap stream video atau citra mentah buah tomat beresolusi tinggi.
+   * Sistem melakukan pemangkasan resolusi spasial (spatial downscaling) secara iteratif untuk mengoptimalkan matriks piksel dan meringankan beban komputasi awal sebelum proses ekstraksi warna.
+* Tahap 2 - Transformasi YCbCr & Luminance Masking (Color & Lighting Filtering):
+   * Citra objek tomat yang telah di-downscale dikonversi dari RGB ke ruang warna YCbCr (memisahkan kanal Luminance/Kecerahan $Y$ dari kanal Kromatisitas $Cb$ dan $Cr$).
+   * Penerapan Luminance Masking pada kanal $Y$ untuk menyaring dan mengeliminasi area yang mengalami glare (silau cahaya) atau shadow (bayangan gelap).
+* Output Pengguna: Web Dashboard menyajikan informasi status kematangan, estimasi sisa umur simpan (shelf-life), grafik degradasi warna, serta log riwayat citra harian secara real-time.
+
+
+________________
+
+
+4. Unsur Multimedia yang Digunakan
+* Video Stream & Digital Image: Media input utama berupa rekaman video atau urutan citra waktu (time-series frames) dari sampel buah tomat.
+* Matriks Piksel YCbCr & Histogram Kromatisitas: Representasi komponen nilai $Y, Cb, Cr$ untuk mengukur pergeseran warna akibat degradasi kompresi lossy.
+* Antarmuka Web Dashboard: Visualisasi UI berbasis web interaktif yang menampilkan tren degradasi warna, status kematangan, dan peringatan dini produk.
+
+
+________________
+
+
+5. Pemetaan Materi Sistem Multimedia
+* Analisis Degradasi Kompresi Lossy: Mempelajari dampak penurunan kualitas kompresi video/citra terhadap pergeseran nilai matriks piksel kromatisitas ($Cb$ dan $Cr$).
+* Transformasi Ruang Warna (RGB $\rightarrow$ YCbCr): Memisahkan informasi krom warna dari komponen pencahayaan untuk menjaga kestabilan ekstraksi fitur di berbagai kondisi cahaya.
+* Luminance Masking & Spatial Downscaling: Kombinasi teknik penyaringan kanal kecerahan dan pengurangan resolusi spasial untuk efisiensi bandwidth dan komputasi.
+* Analisis Temporal & Shelf-Life Modeling: Pemodelan regresi berbasis laju perubahan warna harian ($t_0$ hingga $t_n$) guna memprediksi sisa hari kelayakan simpan.
+* Manajemen Storage & Encoding: Penerapan kompresi terstandar (JPEG/WebP) pada penyimpanan snapshot historis di server.
+
+
+________________
+
+
+6. Alur Data / Arsitektur Sistem (Two-Stage Pipeline)
+1. Input: Stream Video / Citra Buah Tomat (melalui transmisi kompresi rendah/lossy).
+2. Tahap 1 (Spatial Resizing & Downscaling): Pengurangan resolusi spasial bertahap untuk deteksi objek yang efisien.
+3. Tahap 2 (YCbCr Transformation & Luminance Masking): Konversi ruang warna dan pembersihan artefak cahaya/bayangan.
+4. Processing & Feature Extraction: Analisis histogram kromatisitas, perhitungan indeks kematangan, dan pemodelan sisa umur simpan.
+5. Storage & Encoding: Kompresi data riwayat berformat JPEG/WebP.
+6. Output: Web Dashboard (Visualisasi Kematangan, Analisis Degradasi, dan Log Riwayat).
+
+
+________________
+
+
+7. Core Feature & Implementasi Teknis
+* Fitur Utama Wajib:
+   1. Arsitektur 2 tahap (Spatial Downscaling dilanjutkan konversi ruang warna YCbCr).
+   2. Luminance Masking untuk mereduksi distorsi akibat silau dan bayangan.
+   3. Modul pengukuran tingkat degradasi warna akibat kompresi video lossy.
+   4. Web-Based Dashboard untuk pemantauan rantai pasok agrikultur.
+* Algoritma/Proses Multimedia: Pemrosesan matriks piksel menggunakan Python, OpenCV, dan NumPy.
+
+
+________________
+
+
+8. Rencana Eksperimen & Pengukuran
+* Parameter yang Diubah (Variables): Variasi tingkat rasio kompresi video lossy (faktor kualitas bitrate/kompresi rendah) serta variasi resolusi downscaling (1080p, 720p, 360p).
+* Apa yang Dibandingkan: Akurasi ekstraksi fitur warna YCbCr pada video beresolusi asli vs video hasil kompresi lossy tingkat rendah.
+* Metrik yang Diukur: Tingkat galat rekonstruksi warna (Mean Squared Error / MSE pada kanal $CbCr$), akurasi klasifikasi kematangan, dan waktu pemrosesan (latency).
+
+
+________________
+
+
+9. Analisis Keselarasan SDG (Sustainable Development Goals)
+* SDG 2 (Tanpa Kelaparan / Zero Hunger):
+   * Kaitan: Mendukung ketahanan pangan global dengan memastikan standar mutu nutrisi dan distribusi komoditas hortikultura (tomat) tetap terjaga secara presisi di sepanjang rantai pasok.
+* SDG 12 (Konsumsi dan Produksi yang Bertanggung Jawab):
+   * Kaitan: Menekan angka susut dan pemborosan pangan pasca-panen (post-harvest food loss & waste). Melalui sistem estimasi umur simpan yang andal meski menghadapi keterbatasan transmisi video, pelaku industri dapat menerapkan metode distribusi yang tepat (First-Expired, First-Out / FEFO).
+* SDG 9 (Industri, Inovasi, dan Infrastruktur):
+   * Kaitan: Menerapkan inovasi teknologi pengolahan citra digital dan analisis transmisi multimedia (smart agriculture) yang berpotensi paten (HKI) untuk memodernisasi infrastruktur agro-industri.
