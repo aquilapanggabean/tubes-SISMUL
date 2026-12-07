@@ -18,7 +18,7 @@ export const DEFAULT_CIRCULAR_ROI: CircularRoiConfig = {
   enabled: true,
   centerX: 0.5,
   centerY: 0.5,
-  radiusRatio: 0.82,
+  radiusRatio: 0.9,
 };
 
 function clampByte(val: number): number {
@@ -28,8 +28,8 @@ function clampByte(val: number): number {
 }
 
 /**
- * Stage 1 spatial downscaling rule: never upscale images smaller than target height.
- */
+  * Stage 1 spatial downscaling rule: never upscale images smaller than target height.
+  */
 export function computeTargetDimensions(
   inputWidth: number,
   inputHeight: number,
@@ -60,9 +60,9 @@ export function computeTargetDimensions(
 }
 
 /**
- * Convert raw RGB (3 bytes/px) buffer to Y, Cb, Cr planes using
- * ITU-R BT.601 full-range (0-255) matching OpenCV cv2.COLOR_BGR2YCrCb.
- */
+  * Convert raw RGB (3 bytes/px) buffer to Y, Cb, Cr planes using
+  * ITU-R BT.601 full-range (0-255) matching OpenCV cv2.COLOR_BGR2YCrCb.
+  */
 export function rgbBufferToYCbCr(
   rgb: Uint8Array,
   pixelCount: number,
@@ -94,8 +94,8 @@ export function rgbBufferToYCbCr(
 }
 
 /**
- * Convert RGBA (4 bytes/px from Canvas ImageData) directly to RGB (3 bytes/px).
- */
+  * Convert RGBA (4 bytes/px from Canvas ImageData) directly to RGB (3 bytes/px).
+  */
 export function rgbaToRgbBuffer(
   rgba: Uint8ClampedArray | Uint8Array,
   pixelCount: number,
@@ -112,8 +112,8 @@ export function rgbaToRgbBuffer(
 }
 
 /**
- * Convert RGB (3 bytes/px) to RGBA (4 bytes/px for Canvas ImageData).
- */
+  * Convert RGB (3 bytes/px) to RGBA (4 bytes/px for Canvas ImageData).
+  */
 export function rgbToRgbaBuffer(rgb: Uint8Array, pixelCount: number): Uint8ClampedArray {
   const rgba = new Uint8ClampedArray(pixelCount * 4);
   for (let i = 0; i < pixelCount; i++) {
@@ -128,10 +128,10 @@ export function rgbToRgbaBuffer(rgb: Uint8Array, pixelCount: number): Uint8Clamp
 }
 
 /**
- * Stage 2 Luminance Masking + optional Circular Background Boundary (ROI):
- * filters shadows (Y < lowThresh), glare (Y > highThresh), and pixels outside
- * the circular focus boundary when enabled.
- */
+  * Stage 2 Luminance Masking + optional Circular Background Boundary (ROI):
+  * filters shadows (Y < lowThresh), glare (Y > highThresh), and pixels outside
+  * the circular/oval focus boundary when enabled.
+  */
 export function applyLuminanceMaskOnBuffers(
   rgb: Uint8Array,
   y: Uint8Array,
@@ -175,10 +175,9 @@ export function applyLuminanceMaskOnBuffers(
   const height = spatialContext?.height ?? 1;
   const roiCx = (spatialContext?.roi?.centerX ?? 0.5) * width;
   const roiCy = (spatialContext?.roi?.centerY ?? 0.5) * height;
-  const minDim = Math.min(width, height);
-  const roiRadiusPx =
-    Math.max(0.25, Math.min(1, spatialContext?.roi?.radiusRatio ?? 0.82)) * (minDim / 2);
-  const roiRadiusSq = roiRadiusPx * roiRadiusPx;
+  const ratio = Math.max(0.25, Math.min(1, spatialContext?.roi?.radiusRatio ?? 0.9));
+  const rx = Math.max(1, (width / 2) * ratio);
+  const ry = Math.max(1, (height / 2) * ratio);
 
   let validPixels = 0;
   let shadowPixels = 0;
@@ -195,9 +194,9 @@ export function applyLuminanceMaskOnBuffers(
     if (useRoi) {
       const px = i % width;
       const py = (i / width) | 0;
-      const dx = px - roiCx;
-      const dy = py - roiCy;
-      if (dx * dx + dy * dy > roiRadiusSq) {
+      const ndx = (px - roiCx) / rx;
+      const ndy = (py - roiCy) / ry;
+      if (ndx * ndx + ndy * ndy > 1) {
         outsideRoiPixels++;
         // Dim background outside the circular boundary so focus area stands out clearly
         maskedRgb[idx] = Math.round(rgb[idx] * 0.25);
@@ -248,9 +247,12 @@ export function applyLuminanceMaskOnBuffers(
 }
 
 /**
- * Detect circular tomato regions ("identifikasi bulat-bulat") inside the image,
- * separating ripe (Matang), turning (Mengkal), and unripe (Mentah) regions from neutral/wooden backgrounds.
- */
+  * Detect circular tomato regions ("identifikasi bulat-bulat") inside the image.
+  * Supports both:
+  * - Single / few isolated tomatoes (via grid connected-component circle fitting), and
+  * - Dense multi-tomato baskets/clusters (via interior calyx + spherical dome peak detection)
+  * while separating ripe (Matang), turning (Mengkal), and unripe (Mentah) tomatoes from background.
+  */
 export function detectCircularTomatoRegions(
   width: number,
   height: number,
@@ -258,71 +260,186 @@ export function detectCircularTomatoRegions(
   cr: Uint8Array,
   validMask: Uint8Array,
   roi: CircularRoiConfig = DEFAULT_CIRCULAR_ROI,
+  y?: Uint8Array,
 ): CircularDetection[] {
   if (width <= 0 || height <= 0 || cb.length !== width * height) {
     return [];
   }
 
-  const gridCols = Math.min(48, Math.max(12, Math.round(width / 8)));
-  const gridRows = Math.min(48, Math.max(12, Math.round(height / 8)));
-  const cellClass = new Uint8Array(gridCols * gridRows); // 0 = background, 1 = Matang, 2 = Mengkal, 3 = Mentah
-  const cellSumCr = new Float64Array(gridCols * gridRows);
-  const cellSumCb = new Float64Array(gridCols * gridRows);
-  const cellCount = new Uint32Array(gridCols * gridRows);
+  const totalPxCount = width * height;
+  // 0 = background, 1 = red/orange tomato (Matang/Mengkal), 2 = green/yellow-green unripe tomato (Mentah)
+  const rawClass = new Uint8Array(totalPxCount);
 
-  for (let yPx = 0; yPx < height; yPx++) {
-    const gr = Math.min(gridRows - 1, Math.floor((yPx * gridRows) / height));
-    const rowOffset = yPx * width;
-    for (let xPx = 0; xPx < width; xPx++) {
-      const idx = rowOffset + xPx;
-      if (validMask[idx] !== 1) continue;
+  for (let i = 0; i < totalPxCount; i++) {
+    if (validMask[i] !== 1) continue;
+    const crVal = cr[i];
+    const cbVal = cb[i];
+    const yVal = y ? y[i] : 140;
+    const redExcess = crVal - 128;
+    const yellowExcess = 128 - cbVal;
 
-      const crVal = cr[idx];
-      const cbVal = cb[idx];
-      const redExcess = crVal - 128;
-      const yellowExcess = 128 - cbVal;
-
-      // Foreground tomato chrominance rules vs neutral/wooden/bamboo table backgrounds:
-      // Bamboo/wood is tan-yellow (yellowExcess > redExcess, Cr ~138-144).
-      // 1) Ripe red tomato: strong red chrominance (Cr >= 152 and redExcess >= yellowExcess)
-      // 2) Turning orange tomato: Cr >= 140, redExcess >= 14, and redExcess >= yellowExcess * 0.9
-      // 3) Unripe green tomato: low Cr (<= 122) and low Cb (<= 124) with green saturation
-      let kind = 0;
-      if (crVal >= 152 && redExcess >= yellowExcess * 0.95) {
-        kind = 1; // Matang
-      } else if (crVal >= 140 && crVal < 152 && redExcess >= 14 && redExcess >= yellowExcess * 0.95) {
-        kind = 2; // Mengkal
-      } else if (crVal <= 122 && cbVal <= 124 && 128 - crVal + (128 - cbVal) >= 14) {
-        kind = 3; // Mentah
-      }
-
-      if (kind !== 0) {
-        const gc = Math.min(gridCols - 1, Math.floor((xPx * gridCols) / width));
-        const cIdx = gr * gridCols + gc;
-        cellSumCr[cIdx] += crVal;
-        cellSumCb[cIdx] += cbVal;
-        cellCount[cIdx]++;
-      }
+    if (crVal >= 148 && redExcess >= 20 && redExcess >= yellowExcess * 0.62) {
+      rawClass[i] = 1;
+    } else if (crVal >= 140 && crVal < 148 && redExcess >= 14 && redExcess >= yellowExcess * 0.95) {
+      rawClass[i] = 1;
+    } else if (
+      crVal <= 145 &&
+      cbVal <= 106 &&
+      yellowExcess >= 20 &&
+      yellowExcess >= Math.max(0, redExcess) * 1.8 &&
+      yVal >= 70
+    ) {
+      rawClass[i] = 2;
+    } else if (crVal <= 124 && cbVal <= 124 && 128 - crVal + yellowExcess >= 14) {
+      rawClass[i] = 2;
     }
   }
 
-  const pixelsPerCell = Math.max(1, (width * height) / (gridCols * gridRows));
-  const minCellFill = Math.max(1, Math.floor(pixelsPerCell * 0.25));
+  // Build 2D integral images for fast multi-scale circular window evaluation
+  const stride = width + 1;
+  const intY = new Float64Array(stride * (height + 1));
+  const intCr = new Float64Array(stride * (height + 1));
+  const intFg1 = new Int32Array(stride * (height + 1));
+  const intFg2 = new Int32Array(stride * (height + 1));
 
-  for (let cIdx = 0; cIdx < cellClass.length; cIdx++) {
-    if (cellCount[cIdx] < minCellFill) continue;
-    const avgCr = cellSumCr[cIdx] / cellCount[cIdx];
-    if (avgCr >= 150) {
-      cellClass[cIdx] = 1;
-    } else if (avgCr >= 132) {
-      cellClass[cIdx] = 2;
-    } else {
-      cellClass[cIdx] = 3;
+  for (let py = 0; py < height; py++) {
+    let sy = 0;
+    let scr = 0;
+    let s1 = 0;
+    let s2 = 0;
+    const rowOff = py * width;
+    const nextRowInt = (py + 1) * stride;
+    const prevRowInt = py * stride;
+    for (let px = 0; px < width; px++) {
+      const i = rowOff + px;
+      sy += y ? y[i] : 140;
+      scr += cr[i];
+      if (rawClass[i] === 1) s1++;
+      else if (rawClass[i] === 2) s2++;
+      const idx = nextRowInt + px + 1;
+      const pIdx = prevRowInt + px + 1;
+      intY[idx] = intY[pIdx] + sy;
+      intCr[idx] = intCr[pIdx] + scr;
+      intFg1[idx] = intFg1[pIdx] + s1;
+      intFg2[idx] = intFg2[pIdx] + s2;
     }
   }
 
-  // Group connected foreground cells (allowing Matang + Mengkal on the same tomato to merge, while keeping Mentah separate)
-  const visited = new Uint8Array(gridCols * gridRows);
+  const boxSum = (
+    arr: Float64Array | Int32Array,
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+  ): number => {
+    const cx0 = Math.max(0, Math.min(width, x0));
+    const cy0 = Math.max(0, Math.min(height, y0));
+    const cx1 = Math.max(0, Math.min(width, x1));
+    const cy1 = Math.max(0, Math.min(height, y1));
+    if (cx1 <= cx0 || cy1 <= cy0) return 0;
+    return (
+      arr[cy1 * stride + cx1] -
+      arr[cy0 * stride + cx1] -
+      arr[cy1 * stride + cx0] +
+      arr[cy0 * stride + cx0]
+    );
+  };
+
+  const minDim = Math.min(width, height);
+  const rCore = Math.max(3, Math.round(minDim * 0.02));
+  const rRing = Math.max(9, Math.round(minDim * 0.06));
+  const rOuter = Math.max(13, Math.round(minDim * 0.088));
+
+  const interiorCalyxScore = new Float32Array(totalPxCount);
+  const multiTomatoScore = new Float32Array(totalPxCount);
+
+  for (let py = rRing; py < height - rRing; py++) {
+    const rowOff = py * width;
+    for (let px = rRing; px < width - rRing; px++) {
+      const aCore = (2 * rCore + 1) * (2 * rCore + 1);
+      const aRing = (2 * rRing + 1) * (2 * rRing + 1);
+      const fg1Core =
+        boxSum(intFg1, px - rCore, py - rCore, px + rCore + 1, py + rCore + 1) / aCore;
+      const fg1Ring =
+        boxSum(intFg1, px - rRing, py - rRing, px + rRing + 1, py + rRing + 1) / aRing;
+      const fg2Ring =
+        boxSum(intFg2, px - rRing, py - rRing, px + rRing + 1, py + rRing + 1) / aRing;
+      const crCore =
+        boxSum(intCr, px - rCore, py - rCore, px + rCore + 1, py + rCore + 1) / aCore;
+      const crRing =
+        boxSum(intCr, px - rRing, py - rRing, px + rRing + 1, py + rRing + 1) / aRing;
+      const yCore =
+        boxSum(intY, px - rCore, py - rCore, px + rCore + 1, py + rCore + 1) / aCore;
+      const yRing =
+        boxSum(intY, px - rRing, py - rRing, px + rRing + 1, py + rRing + 1) / aRing;
+
+      const x0 = Math.max(0, px - rOuter);
+      const y0 = Math.max(0, py - rOuter);
+      const x1 = Math.min(width, px + rOuter + 1);
+      const y1 = Math.min(height, py + rOuter + 1);
+      const aOut = (x1 - x0) * (y1 - y0);
+      const yOut = boxSum(intY, x0, y0, x1, y1) / aOut;
+
+      // Check that point is surrounded on at least 3 of 4 cardinal sides so outer edges against background are rejected
+      const cardinalSides =
+        (rawClass[rowOff + (px - rRing)] > 0 ? 1 : 0) +
+        (rawClass[rowOff + (px + rRing)] > 0 ? 1 : 0) +
+        (rawClass[(py - rRing) * width + px] > 0 ? 1 : 0) +
+        (rawClass[(py + rRing) * width + px] > 0 ? 1 : 0);
+
+      let cScore = 0;
+      if (cardinalSides >= 3 && fg1Ring > 0.4 && crRing - crCore > 12 && fg1Core < 0.65) {
+        cScore = (crRing - crCore) * 1.6 + fg1Ring * 25;
+        interiorCalyxScore[rowOff + px] = cScore;
+      }
+
+      let combined = cScore;
+      if (fg1Ring > 0.32 && crRing - crCore > 8 && fg1Core < 0.78) {
+        const redHub = (crRing - crCore) * 1.6 + fg1Ring * 26;
+        if (redHub > combined) combined = redHub;
+      } else if (fg2Ring > 0.34 && yRing - yCore > 6) {
+        const greenHub = (yRing - yCore) * 1.5 + fg2Ring * 25;
+        if (greenHub > combined) combined = greenHub;
+      }
+
+      const fgTotal = fg1Ring + fg2Ring;
+      if (fgTotal > 0.52) {
+        const dome = fgTotal * 20 + Math.max(0, yRing - yOut) * 1.5;
+        if (dome > combined) combined = dome;
+      }
+      multiTomatoScore[rowOff + px] = combined;
+    }
+  }
+
+  // Count distinct interior calyxes to determine whether this is a multi-tomato basket/cluster
+  const winC = Math.max(6, Math.round(minDim * 0.045));
+  const calyxPeaks: Array<{ px: number; py: number; s: number }> = [];
+  for (let py = winC; py < height - winC; py += 2) {
+    for (let px = winC; px < width - winC; px += 2) {
+      const s = interiorCalyxScore[py * width + px];
+      if (s < 34) continue;
+      let isMax = true;
+      for (let dy = -winC; dy <= winC && isMax; dy++) {
+        for (let dx = -winC; dx <= winC; dx++) {
+          if (interiorCalyxScore[(py + dy) * width + (px + dx)] > s) {
+            isMax = false;
+            break;
+          }
+        }
+      }
+      if (isMax) calyxPeaks.push({ px, py, s });
+    }
+  }
+  calyxPeaks.sort((a, b) => b.s - a.s);
+  const distinctInteriorCalyxes: Array<{ px: number; py: number; s: number }> = [];
+  for (const c of calyxPeaks) {
+    if (
+      !distinctInteriorCalyxes.some((d) => Math.hypot(c.px - d.px, c.py - d.py) < minDim * 0.11)
+    ) {
+      distinctInteriorCalyxes.push(c);
+    }
+  }
+
   const rawClusters: Array<{
     cxNorm: number;
     cyNorm: number;
@@ -333,88 +450,241 @@ export function detectCircularTomatoRegions(
     status: RipenessStatus;
   }> = [];
 
-  const sameGroup = (a: number, b: number) => {
-    if (a === 0 || b === 0) return false;
-    if (a === 3 || b === 3) return a === b;
-    return true; // Merge adjacent Matang (1) & Mengkal (2) cells belonging to the same fruit
-  };
+  if (distinctInteriorCalyxes.length >= 3) {
+    // Dense multi-tomato basket/cluster mode: locate every individual tomato via peak detection + NMS
+    const win = Math.max(5, Math.round(minDim * 0.035));
+    const minSep = Math.max(11, Math.round(minDim * 0.082));
+    const candidates: Array<{ px: number; py: number; s: number }> = [];
+    const marginY = Math.max(win, Math.round(height * 0.08));
+    const marginX = Math.max(win, Math.round(width * 0.06));
 
-  for (let r = 0; r < gridRows; r++) {
-    for (let c = 0; c < gridCols; c++) {
-      const startIdx = r * gridCols + c;
-      const startKind = cellClass[startIdx];
-      if (startKind === 0 || visited[startIdx]) continue;
+    for (let py = marginY; py < height - marginY; py += 2) {
+      for (let px = marginX; px < width - marginX; px += 2) {
+        const s = multiTomatoScore[py * width + px];
+        if (s < 17) continue;
+        let isMax = true;
+        for (let dy = -win; dy <= win && isMax; dy++) {
+          for (let dx = -win; dx <= win; dx++) {
+            if (multiTomatoScore[(py + dy) * width + (px + dx)] > s) {
+              isMax = false;
+              break;
+            }
+          }
+        }
+        if (isMax) candidates.push({ px, py, s });
+      }
+    }
 
-      const queue: number[] = [startIdx];
-      visited[startIdx] = 1;
+    candidates.sort((a, b) => b.s - a.s);
+    const picked: Array<{ px: number; py: number; s: number }> = [];
+    for (const cand of candidates) {
+      if (!picked.some((p) => Math.hypot(cand.px - p.px, cand.py - p.py) < minSep)) {
+        picked.push(cand);
+      }
+      if (picked.length >= 26) break;
+    }
 
-      let totalPx = 0;
-      let weightedX = 0;
-      let weightedY = 0;
+    const rInnerExclude = Math.max(3, Math.round(minDim * 0.024));
+    const rSample = Math.max(9, Math.round(minDim * 0.068));
+    const rNormFixed = Number(
+      Math.max(0.064, Math.min(0.09, (minSep * 0.84) / minDim)).toFixed(4),
+    );
+
+    for (const p of picked) {
       let sumCr = 0;
       let sumCb = 0;
-      let cellsInCluster = 0;
+      let cnt = 0;
+      let cntRed = 0;
+      let cntGreen = 0;
 
-      while (queue.length > 0) {
-        const curr = queue.pop()!;
-        const crRow = Math.floor(curr / gridCols);
-        const ccCol = curr % gridCols;
-        const cnt = cellCount[curr];
-
-        cellsInCluster++;
-        totalPx += cnt;
-        weightedX += (ccCol + 0.5) * cnt;
-        weightedY += (crRow + 0.5) * cnt;
-        sumCr += cellSumCr[curr];
-        sumCb += cellSumCb[curr];
-
-        for (let dr = -1; dr <= 1; dr++) {
-          for (let dc = -1; dc <= 1; dc++) {
-            if (dr === 0 && dc === 0) continue;
-            const nr = crRow + dr;
-            const nc = ccCol + dc;
-            if (nr < 0 || nr >= gridRows || nc < 0 || nc >= gridCols) continue;
-            const nIdx = nr * gridCols + nc;
-            if (!visited[nIdx] && sameGroup(startKind, cellClass[nIdx])) {
-              visited[nIdx] = 1;
-              queue.push(nIdx);
-            }
+      for (let dy = -rSample; dy <= rSample; dy++) {
+        for (let dx = -rSample; dx <= rSample; dx++) {
+          const distSq = dx * dx + dy * dy;
+          // Exclude central calyx leaf core so green stems on red/orange tomatoes do not skew fruit skin color
+          if (distSq > rSample * rSample || distSq < rInnerExclude * rInnerExclude) continue;
+          const x = p.px + dx;
+          const yy = p.py + dy;
+          if (x < 0 || x >= width || yy < 0 || yy >= height) continue;
+          const idx = yy * width + x;
+          if (rawClass[idx] > 0) {
+            sumCr += cr[idx];
+            sumCb += cb[idx];
+            cnt++;
+            if (rawClass[idx] === 1) cntRed++;
+            else if (rawClass[idx] === 2) cntGreen++;
           }
         }
       }
 
-      if (cellsInCluster >= 3 && totalPx > 0) {
-        const cxNorm = weightedX / totalPx / gridCols;
-        const cyNorm = weightedY / totalPx / gridRows;
-        const areaFraction = cellsInCluster / (gridCols * gridRows);
-        const rNorm = Math.max(0.08, Math.min(0.45, Math.sqrt(areaFraction / Math.PI) * 1.18));
-        const meanCr = Number((sumCr / totalPx).toFixed(2));
-        const meanCb = Number((sumCb / totalPx).toFixed(2));
-        const status = classifyRipenessPrototype(meanCr).status;
+      if (cnt < Math.max(6, Math.floor(rSample * rSample * 0.25))) continue;
 
-        rawClusters.push({
-          cxNorm: Number(cxNorm.toFixed(4)),
-          cyNorm: Number(cyNorm.toFixed(4)),
-          rNorm: Number(rNorm.toFixed(4)),
-          meanCr,
-          meanCb,
-          pixelCount: totalPx,
-          status,
-        });
+      const meanCr = Number((sumCr / cnt).toFixed(2));
+      const meanCb = Number((sumCb / cnt).toFixed(2));
+      const redEx = meanCr - 128;
+      const yelEx = 128 - meanCb;
+
+      let status: RipenessStatus;
+      if (cntGreen > cntRed * 1.25 || meanCr < 146 || yelEx > redEx * 1.75) {
+        status = 'Mentah';
+      } else if (meanCr >= 170 && redEx >= yelEx * 0.95) {
+        status = 'Matang';
+      } else {
+        status = 'Mengkal';
+      }
+
+      rawClusters.push({
+        cxNorm: Number((p.px / width).toFixed(4)),
+        cyNorm: Number((p.py / height).toFixed(4)),
+        rNorm: rNormFixed,
+        meanCr,
+        meanCb,
+        pixelCount: cnt,
+        status,
+      });
+    }
+
+    // Sort multi-tomato detections top-to-bottom, left-to-right for natural reading order (#1, #2, ...)
+    rawClusters.sort((a, b) => {
+      const rowA = Math.round(a.cyNorm * 5);
+      const rowB = Math.round(b.cyNorm * 5);
+      if (rowA !== rowB) return rowA - rowB;
+      return a.cxNorm - b.cxNorm;
+    });
+  } else {
+    // Connected-component circle fitting for 1 to several isolated tomatoes
+    const gridCols = Math.min(48, Math.max(12, Math.round(width / 8)));
+    const gridRows = Math.min(48, Math.max(12, Math.round(height / 8)));
+    const cellClass = new Uint8Array(gridCols * gridRows); // 0 = bg, 1 = Matang, 2 = Mengkal, 3 = Mentah
+    const cellSumCr = new Float64Array(gridCols * gridRows);
+    const cellSumCb = new Float64Array(gridCols * gridRows);
+    const cellCount = new Uint32Array(gridCols * gridRows);
+    const cellGreenCount = new Uint32Array(gridCols * gridRows);
+
+    for (let yPx = 0; yPx < height; yPx++) {
+      const gr = Math.min(gridRows - 1, Math.floor((yPx * gridRows) / height));
+      const rowOffset = yPx * width;
+      for (let xPx = 0; xPx < width; xPx++) {
+        const idx = rowOffset + xPx;
+        const kind = rawClass[idx];
+        if (kind === 0) continue;
+
+        const gc = Math.min(gridCols - 1, Math.floor((xPx * gridCols) / width));
+        const cIdx = gr * gridCols + gc;
+        cellSumCr[cIdx] += cr[idx];
+        cellSumCb[cIdx] += cb[idx];
+        cellCount[cIdx]++;
+        if (kind === 2) cellGreenCount[cIdx]++;
       }
     }
-  }
 
-  rawClusters.sort((a, b) => b.pixelCount - a.pixelCount);
-  const largestCount = rawClusters[0]?.pixelCount ?? 0;
-  const significantClusters = rawClusters.filter(
-    (c, index) => index === 0 || c.pixelCount >= largestCount * 0.15,
-  );
-  const topClusters = significantClusters.slice(0, 5);
+    const pixelsPerCell = Math.max(1, (width * height) / (gridCols * gridRows));
+    const minCellFill = Math.max(1, Math.floor(pixelsPerCell * 0.25));
+
+    for (let cIdx = 0; cIdx < cellClass.length; cIdx++) {
+      if (cellCount[cIdx] < minCellFill) continue;
+      if (cellGreenCount[cIdx] > cellCount[cIdx] * 0.5) {
+        cellClass[cIdx] = 3; // Mentah
+        continue;
+      }
+      const avgCr = cellSumCr[cIdx] / cellCount[cIdx];
+      if (avgCr >= 150) {
+        cellClass[cIdx] = 1; // Matang
+      } else if (avgCr >= 132) {
+        cellClass[cIdx] = 2; // Mengkal
+      } else {
+        cellClass[cIdx] = 3; // Mentah
+      }
+    }
+
+    const visited = new Uint8Array(gridCols * gridRows);
+    const sameGroup = (a: number, b: number) => {
+      if (a === 0 || b === 0) return false;
+      if (a === 3 || b === 3) return a === b;
+      return true;
+    };
+
+    const tempClusters: typeof rawClusters = [];
+
+    for (let r = 0; r < gridRows; r++) {
+      for (let c = 0; c < gridCols; c++) {
+        const startIdx = r * gridCols + c;
+        const startKind = cellClass[startIdx];
+        if (startKind === 0 || visited[startIdx]) continue;
+
+        const queue: number[] = [startIdx];
+        visited[startIdx] = 1;
+
+        let totalPx = 0;
+        let greenPx = 0;
+        let weightedX = 0;
+        let weightedY = 0;
+        let sumCr = 0;
+        let sumCb = 0;
+        let cellsInCluster = 0;
+
+        while (queue.length > 0) {
+          const curr = queue.pop()!;
+          const crRow = Math.floor(curr / gridCols);
+          const ccCol = curr % gridCols;
+          const cnt = cellCount[curr];
+
+          cellsInCluster++;
+          totalPx += cnt;
+          greenPx += cellGreenCount[curr];
+          weightedX += (ccCol + 0.5) * cnt;
+          weightedY += (crRow + 0.5) * cnt;
+          sumCr += cellSumCr[curr];
+          sumCb += cellSumCb[curr];
+
+          for (let dr = -1; dr <= 1; dr++) {
+            for (let dc = -1; dc <= 1; dc++) {
+              if (dr === 0 && dc === 0) continue;
+              const nr = crRow + dr;
+              const nc = ccCol + dc;
+              if (nr < 0 || nr >= gridRows || nc < 0 || nc >= gridCols) continue;
+              const nIdx = nr * gridCols + nc;
+              if (!visited[nIdx] && sameGroup(startKind, cellClass[nIdx])) {
+                visited[nIdx] = 1;
+                queue.push(nIdx);
+              }
+            }
+          }
+        }
+
+        if (cellsInCluster >= 3 && totalPx > 0) {
+          const cxNorm = weightedX / totalPx / gridCols;
+          const cyNorm = weightedY / totalPx / gridRows;
+          const areaFraction = cellsInCluster / (gridCols * gridRows);
+          const rNorm = Math.max(0.08, Math.min(0.45, Math.sqrt(areaFraction / Math.PI) * 1.18));
+          const meanCr = Number((sumCr / totalPx).toFixed(2));
+          const meanCb = Number((sumCb / totalPx).toFixed(2));
+          const status: RipenessStatus =
+            greenPx > totalPx * 0.5 ? 'Mentah' : classifyRipenessPrototype(meanCr).status;
+
+          tempClusters.push({
+            cxNorm: Number(cxNorm.toFixed(4)),
+            cyNorm: Number(cyNorm.toFixed(4)),
+            rNorm: Number(rNorm.toFixed(4)),
+            meanCr,
+            meanCb,
+            pixelCount: totalPx,
+            status,
+          });
+        }
+      }
+    }
+
+    tempClusters.sort((a, b) => b.pixelCount - a.pixelCount);
+    const largestCount = tempClusters[0]?.pixelCount ?? 0;
+    const filtered = tempClusters.filter(
+      (c, index) => index === 0 || c.pixelCount >= largestCount * 0.15,
+    );
+    rawClusters.push(...filtered.slice(0, 12));
+  }
 
   // Fallback: if no distinct chrominance cluster was segmented but valid pixels exist,
   // place one circular marker centered on the ROI so user always gets a circular readout.
-  if (topClusters.length === 0) {
+  if (rawClusters.length === 0) {
     let validCnt = 0;
     let sumCr = 0;
     let sumCb = 0;
@@ -429,7 +699,7 @@ export function detectCircularTomatoRegions(
       const meanCr = Number((sumCr / validCnt).toFixed(2));
       const meanCb = Number((sumCb / validCnt).toFixed(2));
       const status = classifyRipenessPrototype(meanCr).status;
-      topClusters.push({
+      rawClusters.push({
         cxNorm: roi.centerX,
         cyNorm: roi.centerY,
         rNorm: Number((roi.radiusRatio * 0.42).toFixed(4)),
@@ -441,7 +711,7 @@ export function detectCircularTomatoRegions(
     }
   }
 
-  return topClusters.map((c, idx) => {
+  return rawClusters.map((c, idx) => {
     const humanDesc =
       c.status === 'Matang'
         ? 'Matang (Siap Konsumsi)'
@@ -465,8 +735,8 @@ export function detectCircularTomatoRegions(
 }
 
 /**
- * Compute Cb and Cr MSE strictly over aligned valid pixels.
- */
+  * Compute Cb and Cr MSE strictly over aligned valid pixels.
+  */
 export function computeChrominanceMseFromBuffers(
   origCb: Uint8Array,
   origCr: Uint8Array,
@@ -540,8 +810,8 @@ export function computeChrominanceMseFromBuffers(
 }
 
 /**
- * Compute 32-bin histograms (each bin covers 8 intensity levels: 0-7, ..., 248-255).
- */
+  * Compute 32-bin histograms (each bin covers 8 intensity levels: 0-7, ..., 248-255).
+  */
 export function compute32BinHistograms(
   y: Uint8Array,
   cb: Uint8Array,
@@ -591,8 +861,8 @@ export function compute32BinHistograms(
 }
 
 /**
- * Prototype rule-based classification using mean_cr thresholds.
- */
+  * Prototype rule-based classification using mean_cr thresholds.
+  */
 export function classifyRipenessPrototype(meanCr: number | null): PrototypeClassification {
   const disclaimer =
     'Estimasi prototipe belum terkalibrasi (demo). Tidak menggantikan uji lab pasca-panen; klasifikasi menggunakan ambang batas aturan mean_cr.';
@@ -647,8 +917,8 @@ export function classifyRipenessPrototype(meanCr: number | null): PrototypeClass
 }
 
 /**
- * Render Y, Cb, or Cr channel plane into an RGB visualization buffer.
- */
+  * Render Y, Cb, or Cr channel plane into an RGB visualization buffer.
+  */
 export function renderChannelPreviewRgb(
   plane: Uint8Array,
   channel: 'y' | 'cb' | 'cr',

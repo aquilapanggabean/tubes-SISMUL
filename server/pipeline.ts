@@ -133,7 +133,15 @@ export async function analyzeImageBuffer(
     height,
     roi,
   });
-  const detections = detectCircularTomatoRegions(width, height, cb, cr, masked.validMask, roi);
+  const detections = detectCircularTomatoRegions(
+    width,
+    height,
+    cb,
+    cr,
+    masked.validMask,
+    roi,
+    y,
+  );
   const stage2Ms = Number((performance.now() - tS2Start).toFixed(2));
 
   const stage2: Stage2Metadata = {

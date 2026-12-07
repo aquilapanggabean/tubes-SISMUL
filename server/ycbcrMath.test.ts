@@ -179,3 +179,39 @@ test('detectCircularTomatoRegions identifies circular Matang and Mentah clusters
     assert.ok(d.cx > 0.1 && d.cx < 0.9);
   }
 });
+
+test('analyzeImageBuffer detects multiple circular tomatoes on sampel-banyak-tomat.jpg', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { analyzeImageBuffer } = await import('./pipeline.ts');
+
+  const multiPath = path.resolve('public/sampel-banyak-tomat.jpg');
+  const multiBuf = fs.readFileSync(multiPath);
+  const multiOut = await analyzeImageBuffer(multiBuf, {
+    preset: '360p',
+    roiEnabled: true,
+    roiRadiusRatio: 0.92,
+    includeArtifacts: false,
+  });
+
+  assert.ok(
+    multiOut.detections.length >= 12,
+    `Expected >= 12 circular tomatoes in basket, got ${multiOut.detections.length}`,
+  );
+  const hasMatang = multiOut.detections.some((d) => d.status === 'Matang');
+  const hasMentah = multiOut.detections.some((d) => d.status === 'Mentah');
+  assert.equal(hasMatang, true, 'Basket should detect ripe (Matang) tomatoes');
+  assert.equal(hasMentah, true, 'Basket should detect unripe (Mentah) tomatoes');
+
+  const singlePath = path.resolve('public/sampel-tomat.jpg');
+  const singleBuf = fs.readFileSync(singlePath);
+  const singleOut = await analyzeImageBuffer(singleBuf, {
+    preset: '360p',
+    roiEnabled: true,
+    roiRadiusRatio: 0.82,
+    includeArtifacts: false,
+  });
+  assert.equal(singleOut.detections.length, 1);
+  assert.equal(singleOut.detections[0].status, 'Matang');
+});
+
