@@ -6,6 +6,7 @@ import {
   compute32BinHistograms,
   computeChrominanceMseFromBuffers,
   computeTargetDimensions,
+  detectCircularTomatoRegions,
   rgbBufferToYCbCr,
 } from './ycbcrMath.ts';
 
@@ -121,4 +122,60 @@ test('classifyRipenessPrototype applies exact mean_cr thresholds', () => {
   assert.equal(classifyRipenessPrototype(131.9).status, 'Mentah');
   assert.equal(classifyRipenessPrototype(null).status, 'Unavailable');
   assert.equal(classifyRipenessPrototype(155).shelfLife.isUncalibratedPrototype, true);
+});
+
+test('detectCircularTomatoRegions identifies circular Matang and Mentah clusters', () => {
+  const width = 96;
+  const height = 96;
+  const rgb = new Uint8Array(width * height * 3);
+
+  // Fill background with neutral warm gray (140, 136, 130)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = (y * width + x) * 3;
+      // Left circle: Ripe Red Tomato around (28, 48), radius 16
+      const dx1 = x - 28;
+      const dy1 = y - 48;
+      // Right circle: Unripe Green Tomato around (68, 48), radius 16
+      const dx2 = x - 68;
+      const dy2 = y - 48;
+
+      if (dx1 * dx1 + dy1 * dy1 <= 16 * 16) {
+        rgb[idx] = 225;
+        rgb[idx + 1] = 45;
+        rgb[idx + 2] = 40;
+      } else if (dx2 * dx2 + dy2 * dy2 <= 16 * 16) {
+        rgb[idx] = 60;
+        rgb[idx + 1] = 175;
+        rgb[idx + 2] = 55;
+      } else {
+        rgb[idx] = 140;
+        rgb[idx + 1] = 136;
+        rgb[idx + 2] = 130;
+      }
+    }
+  }
+
+  const planes = rgbBufferToYCbCr(rgb, width * height);
+  const masked = applyLuminanceMaskOnBuffers(rgb, planes.y, planes.cb, planes.cr, 35, 220, {
+    width,
+    height,
+    roi: { enabled: true, centerX: 0.5, centerY: 0.5, radiusRatio: 0.95 },
+  });
+
+  const detections = detectCircularTomatoRegions(
+    width,
+    height,
+    planes.cb,
+    planes.cr,
+    masked.validMask,
+  );
+
+  assert.equal(detections.length, 2);
+  const statuses = detections.map((d) => d.status).sort();
+  assert.deepEqual(statuses, ['Matang', 'Mentah']);
+  for (const d of detections) {
+    assert.ok(d.r > 0.08 && d.r < 0.45);
+    assert.ok(d.cx > 0.1 && d.cx < 0.9);
+  }
 });

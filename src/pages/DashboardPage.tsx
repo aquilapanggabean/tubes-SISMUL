@@ -49,33 +49,75 @@ export function DashboardPage({
 
   return (
     <div className="space-y-6">
-      {/* Concise Operational Context Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E6DF] bg-white px-4 py-3">
-        <div className="min-w-0">
-          <p className="text-xs font-medium text-[#111827]">
-            Pipeline Pemilahan Tomat Pasca-Panen (Stage 1 Spatial Downscaling &amp; Stage 2 YCbCr Luminance Masking)
-          </p>
-          <p className="mt-0.5 text-xs text-[#6B7280]">
-            Gunakan pemindai kamera langsung di bawah, atau unggah citra/video melalui menu Analisis.
-          </p>
+      {/* 3-Step Layman-Friendly Operational Guide */}
+      <div className="rounded-xl border border-[#E2E6DF] bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F0F2EE] pb-3">
+          <div>
+            <h2 className="font-display text-sm font-semibold text-[#111827]">
+              3 Langkah Mudah Cek Kematangan Tomat
+            </h2>
+            <p className="text-xs text-[#6B7280]">
+              Panduan cepat bagi pengguna umum — latar belakang disaring dengan lingkaran fokus dan tomat ditandai dengan lingkaran bulat.
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onNavigate('/analyze')}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#D1D5DB] bg-white px-3.5 text-xs font-semibold text-[#374151] transition-colors hover:bg-[#F3F4F6] whitespace-nowrap"
+            >
+              <ScanLine className="h-3.5 w-3.5 text-[#14532D]" aria-hidden="true" />
+              <span>Unggah Foto / Video</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('/experiments')}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#D1D5DB] bg-white px-3.5 text-xs font-medium text-[#374151] transition-colors hover:bg-[#F3F4F6] whitespace-nowrap"
+            >
+              <FlaskConical className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Uji Kompresi</span>
+            </button>
+          </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onNavigate('/analyze')}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D1D5DB] bg-white px-3 text-xs font-medium text-[#374151] transition-colors hover:bg-[#F3F4F6] whitespace-nowrap"
-          >
-            <ScanLine className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Analisis File / Sampel</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('/experiments')}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D1D5DB] bg-white px-3 text-xs font-medium text-[#374151] transition-colors hover:bg-[#F3F4F6] whitespace-nowrap"
-          >
-            <FlaskConical className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Matriks Eksperimen</span>
-          </button>
+
+        <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
+          <div className="flex items-start gap-3 rounded-lg bg-[#FAFBF9] p-3">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#14532D] font-mono-num text-xs font-bold text-white">
+              1
+            </span>
+            <div className="text-xs">
+              <p className="font-semibold text-[#111827]">Posisikan di Dalam Lingkaran</p>
+              <p className="mt-0.5 text-[#4B5563]">
+                Arahkan tomat ke dalam lingkaran batas agar latar meja atau wadah di luar lingkaran tidak ikut terhitung.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-3 rounded-lg bg-[#FAFBF9] p-3">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#14532D] font-mono-num text-xs font-bold text-white">
+              2
+            </span>
+            <div className="text-xs">
+              <p className="font-semibold text-[#111827]">Ambil Foto atau Coba Contoh</p>
+              <p className="mt-0.5 text-[#4B5563]">
+                Klik <strong>&ldquo;Coba Contoh Foto Tomat&rdquo;</strong> atau nyalakan kamera untuk memindai warna tomat secara otomatis.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-3 rounded-lg bg-[#FAFBF9] p-3">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#14532D] font-mono-num text-xs font-bold text-white">
+              3
+            </span>
+            <div className="text-xs">
+              <p className="font-semibold text-[#111827]">Baca Lingkaran Bulat Hasil</p>
+              <p className="mt-0.5 text-[#4B5563]">
+                Lingkaran <strong className="text-[#B91C1C]">Merah = Matang</strong>,{' '}
+                <strong className="text-[#B45309]">Oranye = Mengkal</strong>, dan{' '}
+                <strong className="text-[#166534]">Hijau = Mentah</strong>.
+              </p>
+            </div>
+          </div>
         </div>
       </div>
 

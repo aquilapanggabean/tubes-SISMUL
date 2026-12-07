@@ -7,6 +7,8 @@ import { promisify } from 'node:util';
 import sharp from 'sharp';
 import type {
   AnalysisMetrics,
+  CircularDetection,
+  CircularRoiConfig,
   ExperimentRunRow,
   HistogramSet,
   PrototypeClassification,
@@ -16,11 +18,13 @@ import type {
   VideoFrameSummary,
 } from './types.ts';
 import {
+  DEFAULT_CIRCULAR_ROI,
   applyLuminanceMaskOnBuffers,
   classifyRipenessPrototype,
   compute32BinHistograms,
   computeChrominanceMseFromBuffers,
   computeTargetDimensions,
+  detectCircularTomatoRegions,
   renderChannelPreviewRgb,
   rgbBufferToYCbCr,
 } from './ycbcrMath.ts';
@@ -33,6 +37,8 @@ export interface PipelineOptions {
   highThresh?: number;
   lossyQuality?: number | null;
   includeArtifacts?: boolean;
+  roiRadiusRatio?: number;
+  roiEnabled?: boolean;
 }
 
 export interface PipelineArtifacts {
@@ -51,6 +57,8 @@ export interface PipelineOutput {
   classification: PrototypeClassification;
   histograms: HistogramSet;
   maskedPreviewDataUrl: string;
+  roi: CircularRoiConfig;
+  detections: CircularDetection[];
   artifacts?: PipelineArtifacts;
 }
 
@@ -107,10 +115,25 @@ export async function analyzeImageBuffer(
     interpolation: needsResize ? 'Lanczos/Area Downscaling (Non-Upscaling)' : 'Original (No Resize)',
   };
 
-  // Stage 2: RGB -> YCbCr (ITU-R BT.601) + Luminance Masking
+  const roi: CircularRoiConfig = {
+    enabled: options.roiEnabled ?? DEFAULT_CIRCULAR_ROI.enabled,
+    centerX: DEFAULT_CIRCULAR_ROI.centerX,
+    centerY: DEFAULT_CIRCULAR_ROI.centerY,
+    radiusRatio:
+      options.roiRadiusRatio !== undefined
+        ? Math.max(0.35, Math.min(1, options.roiRadiusRatio))
+        : DEFAULT_CIRCULAR_ROI.radiusRatio,
+  };
+
+  // Stage 2: RGB -> YCbCr (ITU-R BT.601) + Luminance Masking + Circular Boundary
   const tS2Start = performance.now();
   const { y, cb, cr } = rgbBufferToYCbCr(stage1Rgb, pixelCount);
-  const masked = applyLuminanceMaskOnBuffers(stage1Rgb, y, cb, cr, lowThresh, highThresh);
+  const masked = applyLuminanceMaskOnBuffers(stage1Rgb, y, cb, cr, lowThresh, highThresh, {
+    width,
+    height,
+    roi,
+  });
+  const detections = detectCircularTomatoRegions(width, height, cb, cr, masked.validMask, roi);
   const stage2Ms = Number((performance.now() - tS2Start).toFixed(2));
 
   const stage2: Stage2Metadata = {
@@ -215,6 +238,8 @@ export async function analyzeImageBuffer(
       classification,
       histograms,
       maskedPreviewDataUrl,
+      roi,
+      detections,
     };
   }
 
@@ -241,6 +266,8 @@ export async function analyzeImageBuffer(
     classification,
     histograms,
     maskedPreviewDataUrl,
+    roi,
+    detections,
     artifacts: {
       downscaledWebp,
       maskedWebp,

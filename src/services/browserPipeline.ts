@@ -1,9 +1,11 @@
 import {
+  DEFAULT_CIRCULAR_ROI,
   applyLuminanceMaskOnBuffers,
   classifyRipenessPrototype,
   compute32BinHistograms,
   computeChrominanceMseFromBuffers,
   computeTargetDimensions,
+  detectCircularTomatoRegions,
   renderChannelPreviewRgb,
   rgbaToRgbBuffer,
   rgbBufferToYCbCr,
@@ -13,6 +15,8 @@ import type {
   AnalysisMetrics,
   AnalysisRecord,
   ArtifactUrls,
+  CircularDetection,
+  CircularRoiConfig,
   ExperimentRunRow,
   ExperimentSession,
   HistogramSet,
@@ -94,6 +98,8 @@ interface BrowserPipelineResult {
   classification: PrototypeClassification;
   histograms: HistogramSet;
   maskedPreviewDataUrl: string;
+  roi: CircularRoiConfig;
+  detections: CircularDetection[];
   artifacts?: ArtifactUrls;
 }
 
@@ -105,6 +111,8 @@ export async function analyzeBlobInBrowser(
     highThresh?: number;
     lossyQuality?: number | null;
     includeArtifacts?: boolean;
+    roiEnabled?: boolean;
+    roiRadiusRatio?: number;
   } = {},
 ): Promise<BrowserPipelineResult> {
   const preset: ResolutionPreset = options.preset ?? '360p';
@@ -156,10 +164,25 @@ export async function analyzeBlobInBrowser(
         : 'Original (No Resize)',
   };
 
-  // Stage 2: RGB -> YCbCr (BT.601) & Luminance Masking
+  const roi: CircularRoiConfig = {
+    enabled: options.roiEnabled ?? DEFAULT_CIRCULAR_ROI.enabled,
+    centerX: DEFAULT_CIRCULAR_ROI.centerX,
+    centerY: DEFAULT_CIRCULAR_ROI.centerY,
+    radiusRatio:
+      options.roiRadiusRatio !== undefined
+        ? Math.max(0.35, Math.min(1, options.roiRadiusRatio))
+        : DEFAULT_CIRCULAR_ROI.radiusRatio,
+  };
+
+  // Stage 2: RGB -> YCbCr (BT.601) & Luminance Masking + Circular Boundary
   const tS2Start = performance.now();
   const { y, cb, cr } = rgbBufferToYCbCr(stage1Rgb, pixelCount);
-  const masked = applyLuminanceMaskOnBuffers(stage1Rgb, y, cb, cr, lowThresh, highThresh);
+  const masked = applyLuminanceMaskOnBuffers(stage1Rgb, y, cb, cr, lowThresh, highThresh, {
+    width,
+    height,
+    roi,
+  });
+  const detections = detectCircularTomatoRegions(width, height, cb, cr, masked.validMask, roi);
   const stage2Ms = Number((performance.now() - tS2Start).toFixed(2));
 
   const stage2: Stage2Metadata = {
@@ -261,6 +284,8 @@ export async function analyzeBlobInBrowser(
       classification,
       histograms,
       maskedPreviewDataUrl,
+      roi,
+      detections,
     };
   }
 
@@ -280,6 +305,8 @@ export async function analyzeBlobInBrowser(
     classification,
     histograms,
     maskedPreviewDataUrl,
+    roi,
+    detections,
     artifacts,
   };
 }
@@ -292,6 +319,8 @@ export async function scanFrameInBrowser(params: {
   highThresh: number;
   lossyQuality: number | null;
   save?: boolean;
+  roiEnabled?: boolean;
+  roiRadiusRatio?: number;
 }): Promise<ScanFrameResponse> {
   const blob = params.frameBlob
     ? params.frameBlob
@@ -309,6 +338,8 @@ export async function scanFrameInBrowser(params: {
     highThresh: params.highThresh,
     lossyQuality: params.lossyQuality,
     includeArtifacts: Boolean(params.save),
+    roiEnabled: params.roiEnabled,
+    roiRadiusRatio: params.roiRadiusRatio,
   });
 
   let savedId: string | undefined;
@@ -326,6 +357,8 @@ export async function scanFrameInBrowser(params: {
       classification: result.classification,
       histograms: result.histograms,
       artifacts: result.artifacts,
+      roi: result.roi,
+      detections: result.detections,
       notes: 'Diproses langsung di browser (Mode Vercel/Lokal) dan disimpan di IndexedDB.',
     };
     await saveBrowserAnalysis(record);
@@ -339,6 +372,8 @@ export async function scanFrameInBrowser(params: {
     classification: result.classification,
     histograms: result.histograms,
     maskedPreviewDataUrl: result.maskedPreviewDataUrl,
+    roi: result.roi,
+    detections: result.detections,
     savedId,
   };
 }
@@ -405,6 +440,8 @@ export async function analyzeMediaInBrowser(params: {
   lowThresh: number;
   highThresh: number;
   lossyQuality: number | null;
+  roiEnabled?: boolean;
+  roiRadiusRatio?: number;
 }): Promise<AnalysisRecord> {
   if (params.file && params.file.type.startsWith('video/')) {
     const frames = await extractVideoFramesInBrowser(params.file, 6);
@@ -422,6 +459,8 @@ export async function analyzeMediaInBrowser(params: {
         highThresh: params.highThresh,
         lossyQuality: params.lossyQuality,
         includeArtifacts: i === 0,
+        roiEnabled: params.roiEnabled,
+        roiRadiusRatio: params.roiRadiusRatio,
       });
       frameResults.push({ frameIndex: f.frameIndex, timestampSec: f.timestampSec, output });
     }
@@ -471,6 +510,8 @@ export async function analyzeMediaInBrowser(params: {
       classification: classifyRipenessPrototype(avgCr),
       histograms: primary.histograms,
       artifacts: primary.artifacts!,
+      roi: primary.roi,
+      detections: primary.detections,
       videoFrames,
       notes: `Sampling ${frameResults.length} frame video langsung di browser (Mode Vercel/Lokal).`,
     };
@@ -490,6 +531,8 @@ export async function analyzeMediaInBrowser(params: {
     highThresh: params.highThresh,
     lossyQuality: params.lossyQuality,
     includeArtifacts: true,
+    roiEnabled: params.roiEnabled,
+    roiRadiusRatio: params.roiRadiusRatio,
   });
 
   const record: AnalysisRecord = {
@@ -503,6 +546,8 @@ export async function analyzeMediaInBrowser(params: {
     classification: out.classification,
     histograms: out.histograms,
     artifacts: out.artifacts!,
+    roi: out.roi,
+    detections: out.detections,
     notes: 'Diproses di browser (Mode Vercel/Lokal) dan disimpan di IndexedDB.',
   };
 

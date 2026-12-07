@@ -156,6 +156,8 @@ export async function scanFrame(params: {
   highThresh: number;
   lossyQuality: number | null;
   save?: boolean;
+  roiEnabled?: boolean;
+  roiRadiusRatio?: number;
 }): Promise<ScanFrameResponse> {
   const mode = await ensureMode();
   if (mode === 'browser') {
@@ -175,6 +177,12 @@ export async function scanFrame(params: {
   form.append('lossyQuality', params.lossyQuality === null ? 'null' : String(params.lossyQuality));
   if (params.save) {
     form.append('save', 'true');
+  }
+  if (params.roiEnabled !== undefined) {
+    form.append('roiEnabled', String(params.roiEnabled));
+  }
+  if (params.roiRadiusRatio !== undefined) {
+    form.append('roiRadiusRatio', String(params.roiRadiusRatio));
   }
 
   try {
@@ -198,6 +206,8 @@ export async function submitAnalysis(params: {
   lowThresh: number;
   highThresh: number;
   lossyQuality: number | null;
+  roiEnabled?: boolean;
+  roiRadiusRatio?: number;
 }): Promise<{ kind: 'analysis'; data: AnalysisRecord } | { kind: 'job'; data: VideoJobStatus }> {
   const mode = await ensureMode();
   if (mode === 'browser') {
@@ -216,6 +226,12 @@ export async function submitAnalysis(params: {
   form.append('lowThresh', String(params.lowThresh));
   form.append('highThresh', String(params.highThresh));
   form.append('lossyQuality', params.lossyQuality === null ? 'null' : String(params.lossyQuality));
+  if (params.roiEnabled !== undefined) {
+    form.append('roiEnabled', String(params.roiEnabled));
+  }
+  if (params.roiRadiusRatio !== undefined) {
+    form.append('roiRadiusRatio', String(params.roiRadiusRatio));
+  }
 
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 45000);

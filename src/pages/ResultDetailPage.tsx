@@ -4,6 +4,7 @@ import { ChannelViewer } from '../components/ChannelViewer';
 import { HistogramChart } from '../components/HistogramChart';
 import {
   ErrorBanner,
+  getLaymanRipenessSummary,
   PrototypeNotice,
   RipenessStatusTag,
   TableSkeleton,
@@ -118,21 +119,55 @@ export function ResultDetailPage({
           type="button"
           onClick={() => void handleDelete()}
           disabled={deleting}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#FCA5A5] bg-white px-3 text-xs font-medium text-[#B91C1C] transition-colors hover:bg-[#FEF2F2] disabled:opacity-50 whitespace-nowrap"
+          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#FCA5A5] bg-white px-3.5 text-xs font-medium text-[#B91C1C] transition-colors hover:bg-[#FEF2F2] disabled:opacity-50 whitespace-nowrap"
         >
           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
           <span>{deleting ? 'Menghapus...' : 'Hapus Rekaman'}</span>
         </button>
       </div>
 
+      {/* Layman-Friendly Conclusion Banner */}
+      {(() => {
+        const summary = getLaymanRipenessSummary(record.classification.status);
+        return (
+          <div className={`rounded-xl border p-4 ${summary.colorTone}`}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide opacity-80">
+                  Kesimpulan Mudah untuk Pengguna
+                </p>
+                <h3 className="mt-0.5 font-display text-base font-bold">{summary.headline}</h3>
+                <p className="mt-1 text-xs leading-relaxed opacity-90">{summary.advice}</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 rounded-lg bg-white/80 px-3.5 py-2 text-xs text-[#111827]">
+                <div>
+                  <span className="text-[#6B7280]">Perkiraan Tahan Simpan: </span>
+                  <strong>{record.classification.shelfLife.rangeLabel}</strong>
+                </div>
+                <span aria-hidden="true">·</span>
+                <div>
+                  <span className="text-[#6B7280]">Area Tomat Terdeteksi: </span>
+                  <strong>{record.detections?.length ?? 1} Lingkaran</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Main Two-Column Inspection Grid */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Visual Channels & Mask Viewer */}
+        {/* Visual Channels & Circular Identification Viewer */}
         <section className="rounded-xl border border-[#E2E6DF] bg-white p-4 lg:col-span-6">
           <h3 className="mb-3 font-display text-sm font-semibold text-[#111827]">
-            Inspeksi Visual Kanal YCbCr &amp; Luminance Masking
+            Foto Hasil &amp; Identifikasi Lingkaran Bulat (Matang vs Mentah)
           </h3>
-          <ChannelViewer artifacts={record.artifacts} stage2={record.stage2} />
+          <ChannelViewer
+            artifacts={record.artifacts}
+            stage2={record.stage2}
+            roi={record.roi}
+            detections={record.detections}
+          />
         </section>
 
         {/* Quantitative Metrics & Classification */}

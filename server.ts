@@ -194,6 +194,8 @@ async function processVideoJob(
         cbChannel: `/api/artifacts/${id}/cb_channel.png`,
         crChannel: `/api/artifacts/${id}/cr_channel.png`,
       },
+      roi: primary.roi,
+      detections: primary.detections,
       videoFrames,
       notes: `Sampling ${frameResults.length} frame berjarak merata dari video.`,
     };
@@ -263,6 +265,13 @@ export async function createApp(): Promise<express.Express> {
       const lossyQuality = parseNullableQuality(req.body?.lossyQuality, 20);
       const saveToHistory = req.body?.save === true || req.body?.save === 'true';
       const useSample = req.body?.useSample === true || req.body?.useSample === 'true';
+      const roiEnabled =
+        req.body?.roiEnabled === undefined
+          ? true
+          : req.body?.roiEnabled === true || req.body?.roiEnabled === 'true';
+      const roiRadiusRatio = req.body?.roiRadiusRatio
+        ? Math.max(0.35, Math.min(1, Number(req.body.roiRadiusRatio)))
+        : 0.82;
 
       let frameBuffer: Buffer;
       let sourceType: AnalysisRecord['sourceType'] = 'camera';
@@ -288,6 +297,8 @@ export async function createApp(): Promise<express.Express> {
         highThresh,
         lossyQuality,
         includeArtifacts: saveToHistory,
+        roiEnabled,
+        roiRadiusRatio,
       });
 
       let savedId: string | undefined;
@@ -312,6 +323,8 @@ export async function createApp(): Promise<express.Express> {
             cbChannel: `/api/artifacts/${savedId}/cb_channel.png`,
             crChannel: `/api/artifacts/${savedId}/cr_channel.png`,
           },
+          roi: result.roi,
+          detections: result.detections,
           notes:
             sourceType === 'camera'
               ? 'Snapshot frame dari pemindai kamera.'
@@ -328,6 +341,8 @@ export async function createApp(): Promise<express.Express> {
         classification: result.classification,
         histograms: result.histograms,
         maskedPreviewDataUrl: result.maskedPreviewDataUrl,
+        roi: result.roi,
+        detections: result.detections,
         savedId,
       };
       res.json(response);
@@ -391,12 +406,22 @@ export async function createApp(): Promise<express.Express> {
       const sourceType = req.file ? 'image' : 'sample';
       const sourceFilename = req.file ? req.file.originalname || 'upload.jpg' : 'sampel-tomat.jpg';
 
+      const roiEnabled =
+        req.body?.roiEnabled === undefined
+          ? true
+          : req.body?.roiEnabled === true || req.body?.roiEnabled === 'true';
+      const roiRadiusRatio = req.body?.roiRadiusRatio
+        ? Math.max(0.35, Math.min(1, Number(req.body.roiRadiusRatio)))
+        : 0.82;
+
       const out = await analyzeImageBuffer(imageBuffer, {
         preset,
         lowThresh,
         highThresh,
         lossyQuality,
         includeArtifacts: true,
+        roiEnabled,
+        roiRadiusRatio,
       });
 
       const id = `img_${crypto.randomUUID().slice(0, 12)}`;
@@ -422,6 +447,8 @@ export async function createApp(): Promise<express.Express> {
           cbChannel: `/api/artifacts/${id}/cb_channel.png`,
           crChannel: `/api/artifacts/${id}/cr_channel.png`,
         },
+        roi: out.roi,
+        detections: out.detections,
       };
 
       insertAnalysisRecord(record);

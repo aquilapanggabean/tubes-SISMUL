@@ -95,6 +95,25 @@ export interface VideoFrameSummary {
   latencyMs: number;
 }
 
+export interface CircularRoiConfig {
+  enabled: boolean;
+  centerX: number; // normalized 0..1
+  centerY: number; // normalized 0..1
+  radiusRatio: number; // 0.3..1.0 relative to min(width,height)/2
+}
+
+export interface CircularDetection {
+  id: number;
+  cx: number; // normalized 0..1 of image width
+  cy: number; // normalized 0..1 of image height
+  r: number; // normalized 0..1 of min(width, height)
+  meanCr: number;
+  meanCb: number;
+  pixelCount: number;
+  status: RipenessStatus;
+  summaryLabel: string;
+}
+
 export interface AnalysisRecord {
   id: string;
   createdAt: string;
@@ -106,6 +125,8 @@ export interface AnalysisRecord {
   classification: PrototypeClassification;
   histograms: HistogramSet;
   artifacts: ArtifactUrls;
+  roi?: CircularRoiConfig;
+  detections?: CircularDetection[];
   videoFrames?: VideoFrameSummary[];
   notes?: string;
 }
@@ -134,6 +155,8 @@ export interface ScanFrameResponse {
   classification: PrototypeClassification;
   histograms: HistogramSet;
   maskedPreviewDataUrl: string;
+  roi: CircularRoiConfig;
+  detections: CircularDetection[];
   savedId?: string;
 }
 

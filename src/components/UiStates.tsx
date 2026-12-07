@@ -13,14 +13,47 @@ export function RipenessStatusTag({
   const style = getRipenessStyle(status);
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded border font-medium whitespace-nowrap shrink-0 ${
-        compact ? 'px-2 py-0.5 text-xs' : 'px-2.5 py-1 text-xs'
+      className={`inline-flex items-center gap-1.5 rounded-full border font-semibold whitespace-nowrap shrink-0 ${
+        compact ? 'px-2.5 py-0.5 text-xs' : 'px-3 py-1 text-xs'
       } ${style.bgClass} ${style.textClass} ${style.borderClass}`}
     >
-      <span className={`h-1.5 w-1.5 rounded-sm ${style.dotClass}`} aria-hidden="true" />
+      <span className={`h-2 w-2 rounded-full ${style.dotClass}`} aria-hidden="true" />
       <span>{status}</span>
     </span>
   );
+}
+
+export function getLaymanRipenessSummary(status: RipenessStatus): {
+  headline: string;
+  advice: string;
+  colorTone: string;
+} {
+  switch (status) {
+    case 'Matang':
+      return {
+        headline: 'Tomat Matang (Merah — Siap Konsumsi / Jual)',
+        advice: 'Warna merah dominan. Cocok langsung dipasarkan atau dikonsumsi dalam 2–3 hari.',
+        colorTone: 'border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]',
+      };
+    case 'Mengkal':
+      return {
+        headline: 'Tomat Mengkal (Oranye — Setengah Matang)',
+        advice: 'Masih proses pematangan. Cocok untuk pengiriman jarak menengah (tahan 5–7 hari).',
+        colorTone: 'border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]',
+      };
+    case 'Mentah':
+      return {
+        headline: 'Tomat Mentah (Hijau — Tahan Simpan Lama)',
+        advice: 'Belum matang. Cocok untuk penyimpanan gudang atau pengiriman jauh (10–14 hari).',
+        colorTone: 'border-[#BBF7D0] bg-[#F0FDF4] text-[#166534]',
+      };
+    default:
+      return {
+        headline: 'Area Tomat Belum Terbaca Jelas',
+        advice: 'Pastikan tomat berada di dalam lingkaran pembatas dengan pencahayaan cukup.',
+        colorTone: 'border-[#E5E7EB] bg-[#F9FAFB] text-[#374151]',
+      };
+  }
 }
 
 export function PrototypeNotice({
